@@ -64,8 +64,10 @@
     if (!is.null(seed)) assign(".Random.seed", seed, envir = globalenv())
     invisible(.deoptimRecordTakeAll(cl))   # nothing left over from an interrupted chunk
     if (!is.null(cl)) control$cluster <- cl
+    ## quote = TRUE: an argument that is code (e.g. a quote({...})) reaches fn as is, not run here
     out <- do.call(DEoptim::DEoptim,
-                   c(list(fn = memoFn, lower = lower, upper = upper, control = control), dotsList))
+                   c(list(fn = memoFn, lower = lower, upper = upper, control = control), dotsList),
+                   quote = TRUE)
     list(out = out, recs = .deoptimRecordTakeAll(cl))
   }
   ran <- .runWithRebuild(control$cluster, attempt)
@@ -185,7 +187,7 @@
 ## .memoObjFun is, because it is sent to the workers.
 .rescoreFn <- function(fn, args, parNames) {
   force(fn); force(args); force(parNames)
-  function(par) do.call(fn, c(list(stats::setNames(par, parNames)), args))
+  function(par) do.call(fn, c(list(stats::setNames(par, parNames)), args), quote = TRUE)
 }
 .rescorePopulation <- function(fn, pop, args, parNames, cl) {
   ## apply() and parApply() on a matrix with no rows call `f` ONCE, in this process, on a vector of

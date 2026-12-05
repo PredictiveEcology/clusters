@@ -674,8 +674,11 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
 }
 
 controlSet <- function(control, ...) {
+  ## DEoptim.control() and modifyList2() build a new list and drop clusterSetup()'s digest of the
+  ## shipped data; without it every fit through here had the same cache key (mpbRedTopSpread, 2026-12-04)
+  objsDigest <- shippedObjectsDigest(control)
   if (length(names(control)) < 20)
-    control <- do.call("DEoptim.control", control)
+    control <- do.call(DEoptim::DEoptim.control, control)
   missingElements <- ...names() %in% names(control)
   if (any(missingElements)) {
     control <- Require::modifyList2(control, list(...))
@@ -686,6 +689,7 @@ controlSet <- function(control, ...) {
     # control$c <- .c
     #
   }
+  attr(control, "objsDigest") <- objsDigest
   control
 
 }

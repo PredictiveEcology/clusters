@@ -16,11 +16,12 @@ upper <- c(a = 1, b = 1)
 ## objects for a local run -- the same way the workers see them.
 fn <- function(par) sum((par - target)^2)
 
-fitWith <- function(target, cachePath) {
+fitWith <- function(target, cachePath, viaControlSet = FALSE) {
   assign("target", target, envir = .GlobalEnv)
   withr::defer(rm("target", envir = .GlobalEnv))
   control <- clusters::clusterSetup(cores = NULL, objsNeeded = "target", envir = environment(), logPath = tempfile(),
                                     itermax = 6, strategy = 2L, NP = 8L, trace = FALSE)
+  if (viaControlSet) control <- clusters:::controlSet(control) # as mpbRedTopSpread does
   withr::local_options(reproducible.cachePath = cachePath, clusters.cacheDEoptimIterations = TRUE)
   set.seed(1) # the same starting population for both fits, as two folds of one ELF have
   DE <- suppressMessages(suppressWarnings(
@@ -52,4 +53,22 @@ test_that("two fits that differ only in the shipped data do not share cached gen
   n <- entries()
   expect_equal(fitWith(c(0.2, 0.2), cp), best1)
   expect_identical(entries(), n)
+})
+
+## 2026-12-04, mpbRedTopSpread: the module passes clusterSetup()'s control through controlSet(), which
+## rebuilt it with DEoptim.control() and dropped the digest. Every training window of every study area
+## then had the same key, and all of them loaded the first fit made.
+test_that("controlSet() keeps the shipped-data digest", {
+  target <- c(0.2, 0.2)
+  c1 <- clusters::clusterSetup(cores = NULL, objsNeeded = "target", envir = environment(), logPath = tempfile(), trace = FALSE)
+  rm("target", envir = .GlobalEnv)
+  expect_identical(shippedObjectsDigest(clusters:::controlSet(c1)), shippedObjectsDigest(c1))
+  expect_identical(shippedObjectsDigest(clusters:::controlSet(c1, itermax = 3)), shippedObjectsDigest(c1))
+})
+
+test_that("fits through controlSet() that differ only in the shipped data do not share generations", {
+  cp <- withr::local_tempdir()
+  best1 <- fitWith(c(0.2, 0.2), cp, viaControlSet = TRUE)
+  best2 <- fitWith(c(0.8, 0.8), cp, viaControlSet = TRUE)
+  expect_true(all(abs(best2 - 0.8) < abs(best2 - 0.2)))
 })

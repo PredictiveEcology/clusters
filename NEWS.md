@@ -1,5 +1,7 @@
 # clusters (development version)
 
+* Fits whose `control` went through `controlSet()` now get their own cache keys. `controlSet()` rebuilt `control` with `DEoptim.control()` and dropped `clusterSetup()`'s digest of the shipped data, so every such fit had the same key and loaded the first fit cached (MPB 2026-12-04: every training window of three study areas got one fit). It also calls `DEoptim::DEoptim.control()`, so DEoptim need not be attached.
+
 * An objective's argument that is code, such as mpbRedTopSpread's `quotedSpread` (a `quote({...})`), now reaches the objective as is. `.DEoptimChunk()` and `.rescoreFn()` passed it through `do.call()` without `quote = TRUE`, so it was run in the main process before the objective was called (MPB 2026-12-04: "object 'massAttackRasStart' not found").
 
 * New `requestedWorkers(cores, nCoresNeeded)`: the number of workers `clusterSetup()` asks the planner for (a number of `cores` is that many `"localhost"`; a host named more than once is its count; else `nCoresNeeded`; each host cut to `options(clusters.maxWorkersPerHost)` first). A caller that needs the population size before the cluster exists (fireSense_spreadFit's emulator and start population) calls it, so the rule is no longer copied. `clusterSetup()` calls it; nothing changes in what it builds.

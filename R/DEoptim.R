@@ -135,10 +135,10 @@
 ## i.e. exactly the good-but-slow trials this must not lose. The bound is on VALUE, never on elapsed
 ## time, so a slow evaluation heading for a good score always runs to completion.
 ##
-## `failVal` (1e6) trials are excluded: a population holding even one of them would otherwise put the
-## bound at 1e6, which prunes nothing. `Inf` means "no bound" and is the objective function's default,
+## `failVal` (by default 1e6) trials are excluded: a population holding even one of them would otherwise
+## put the bound at the fail value, which prunes nothing. `Inf` means "no bound" and is the objective function's default,
 ## so returning it is the safe no-op whenever the population says nothing usable.
-.prunePopulationBound <- function(popval, failVal = 1e6) {
+.prunePopulationBound <- function(popval, failVal = .deoptimFailVal) {
   v <- suppressWarnings(as.numeric(popval))
   v <- v[is.finite(v) & v < failVal]
   if (!length(v)) return(Inf)
@@ -238,7 +238,7 @@ deoptimConvergence <- function(convergence = NULL) {
 #' draws progress figures with `SpaDES.core::Plots()` when `figurePath` is a path, and stops early
 #' once the population has stopped improving (see `.deoptimPopulationConverged()`).
 #'
-#' A first chunk after which every member holds the objective's fail value (`1e6`: the objective
+#' A first chunk after which every member holds the objective's fail value (`failValue`: the objective
 #' refused every parameter set) cannot be fitted from, so the call stops with an error of class
 #' `deoptimNoFeasibleMember` (elements `generations` and `failVal`); a caller can catch it and start
 #' again from a population the objective accepts (`control$initialpop`). Such members are never
@@ -272,6 +272,11 @@ deoptimConvergence <- function(convergence = NULL) {
 #' @param plotEvery Generations between progress figures: a chunk's figures are drawn when its
 #'   generations include a multiple of `plotEvery`. The final chunk's figures are always drawn, even
 #'   when that chunk is replayed from the cache. `1` draws them after every chunk.
+#' @param failValue The value `fn` returns for a parameter set it refuses. Members at or above it, and
+#'   non-finite members, count as refused: they are not re-scored, set no prune bound, and are left out
+#'   of the convergence check and the progress figures. The default, `1e6`, suits an objective whose
+#'   real values stay below it; one whose values can exceed it (e.g. a negative log-likelihood summed over
+#'   many cells) should refuse with `Inf` and pass `failValue = Inf`.
 #'
 #' @return A list with one [DEoptim::DEoptim()] result per chunk run, in order.
 #' @export
@@ -279,7 +284,8 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
                               # formulaToFit, covMinMax, tests, maxFireSpread, mutuallyExclusive,
                               # doObjFunAssertions, Nreps, objFunCoresInternal, thresh, rep,
                               .plots, figurePath, cachePath, runName = 1, .verbose = TRUE,
-                              plotEvery = 25L, progressFile = NULL, convergence = NULL) {
+                              plotEvery = 25L, progressFile = NULL, convergence = NULL,
+                              failValue = .deoptimFailVal) {
   DE <- list()
   convergence <- deoptimConvergence(convergence)
   progressFile <- .progressStart(progressFile, figurePath, runName)
@@ -462,8 +468,8 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
       popKeys <- apply(control$initialpop, 1, .parKey)
       rescoreStats <- .rescoreUpdate(rescoreStats, popKeys, popval)
       if (chunkEnds[iter] %% rescoreEvery == 0L) {
-        ## members that already failed (the 1e6 sentinel, see .prunePopulationBound) are not re-scored
-        toScore <- which(!duplicated(popKeys) & is.finite(popval) & popval < .deoptimFailVal)
+        ## members that already failed (`failValue`, see .prunePopulationBound) are not re-scored
+        toScore <- which(!duplicated(popKeys) & is.finite(popval) & popval < failValue)
         args <- utils::modifyList(objFunArgs, c(if (sendPruneAbove) list(pruneAbove = Inf), rescoreArgs))
         ## nothing to re-score: say so and move on (a 0-row re-score must not reach the objective)
         if (!length(toScore)) {
@@ -499,14 +505,14 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
     ## draws passed the objective's gates). Stop now, with a condition the caller can act on (e.g.
     ## start again from a feasible initial population). Also for a replayed first chunk: a fit cached
     ## in that state resumes into the same dead end.
-    if (iter == 1L && length(popval) == NROW(control$initialpop) && .allFailed(popval))
+    if (iter == 1L && length(popval) == NROW(control$initialpop) && .allFailed(popval, failValue))
       stop(structure(class = c("deoptimNoFeasibleMember", "error", "condition"),
                      list(message = paste0(
                        "DEoptimIterative: every member of the population holds the fail value (",
-                       .deoptimFailVal, ") after the first ", chunkEnds[iter], " generation(s) of ", runName,
+                       failValue, ") after the first ", chunkEnds[iter], " generation(s) of ", runName,
                        ": the objective refused every parameter set, so there is nothing to fit from. ",
                        "Start from an initial population the objective accepts (control$initialpop)."),
-                       call = NULL, generations = chunkEnds[iter], failVal = .deoptimFailVal)))
+                       call = NULL, generations = chunkEnds[iter], failVal = failValue)))
     known <- if (length(popval) == NROW(control$initialpop)) {
       ok <- !is.na(popval)
       list(keys = apply(control$initialpop, 1, .parKey)[ok], vals = popval[ok])
@@ -516,7 +522,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
     ## The next chunk's trials are compared against this population, so its worst accepted value is
     ## the bound below which a trial cannot possibly be selected. Recomputed every chunk; it rides in
     ## `dotsList`, which is in `omitArgs`, so it never enters a chunk's cacheId.
-    if (sendPruneAbove) objFunArgs$pruneAbove <- .prunePopulationBound(popval)
+    if (sendPruneAbove) objFunArgs$pruneAbove <- .prunePopulationBound(popval, failValue)
 
     # if (iter > 499) browser()
     # if (Require:::isRstudio()) if (iter > 200) browser()
@@ -527,7 +533,8 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
     popvalsAll <- lapply(DE, function(x) x$member$popval)
     converged <- .deoptimPopulationConverged(popvalsAll, chunkEnds[seq_along(DE)], window = convergence$window,
                                              minGenerations = convergence$minGenerations,
-                                             seMultiplier = convergence$se, sdChange = convergence$sdChange)
+                                             seMultiplier = convergence$se, sdChange = convergence$sdChange,
+                                             failValue = failValue)
     ## Plot chunks computed in this session, not ones replayed from the cache, when each chunk (`iterStep`
     ## generations) finishes. Plotting used to require reproducible::isUpdated(), which is
     ## FALSE whenever nested Cache() is skipped (spades.useCache = "eventsOnly"), so no progress plots
@@ -549,7 +556,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
       dfForGGplotAllPoints <- visualizeDEoptimLines(DE, terms = terms, allPoints = TRUE)
       texts <- c("objFun/", "lines_mean_AllPoints/", "lines_mean/", "lines_dif/", "lines_variance/", "hists/")
       withCallingHandlers({
-        SpaDES.core::Plots(ggPlotFnPopulation(.populationByGeneration(popvalsAll, chunkEnds[seq_along(DE)]),
+        SpaDES.core::Plots(ggPlotFnPopulation(.populationByGeneration(popvalsAll, chunkEnds[seq_along(DE)], failValue),
                                               .populationConvergenceStats(popvalsAll, chunkEnds[seq_along(DE)], convergence$window),
                                               convergence),
               types = .plots,
@@ -622,7 +629,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
 #' three for 170-560 generations after their populations had flattened. This rule, applied to the same
 #' fits' recorded populations, stops exactly the three flat ones.
 #'
-#' Values at or above the `1e6` fail sentinel, and non-finite values, are left out. With fewer than four
+#' Values at or above `failValue` (default `1e6`), and non-finite values, are left out. With fewer than four
 #' values to judge, or no population at least `window` generations back, the answer is `FALSE`.
 #'
 #' @param popvals list; each generation's (or chunk's) population values, oldest first.
@@ -632,6 +639,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
 #' @param seMultiplier numeric; the improvement allowed, in standard errors of the median.
 #' @param sdChange numeric; the change in the population's spread (MAD) allowed, as a fraction of the
 #'   earlier spread.
+#' @param failValue numeric; values at or above it count as refused (see [DEoptimIterative()]).
 #' @return `TRUE` when the fit should stop early.
 #' @keywords internal
 #' @noRd
@@ -639,10 +647,11 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
                                         window = .clustersOption("deoptimConvergenceWindow"),
                                         minGenerations = .clustersOption("deoptimMinGenerations"),
                                         seMultiplier = .clustersOption("deoptimConvergenceSE"),
-                                        sdChange = .clustersOption("deoptimConvergenceSDChange")) {
+                                        sdChange = .clustersOption("deoptimConvergenceSDChange"),
+                                        failValue = .deoptimFailVal) {
   if (!length(popvals)) return(FALSE)
   if (gens[length(popvals)] <= minGenerations) return(FALSE)
-  st <- .populationConvergenceStats(popvals, gens, window)
+  st <- .populationConvergenceStats(popvals, gens, window, failValue)
   if (is.null(st)) return(FALSE)
   st$medianDropSE < seMultiplier && st$spreadChange < sdChange
 }
@@ -652,13 +661,14 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
 ## member with a lucky record moves the SD by itself, and would hold open a population that has otherwise
 ## stopped). NULL with fewer than four usable values in either population, or none `window` back.
 .populationConvergenceStats <- function(popvals, gens,
-                                        window = .clustersOption("deoptimConvergenceWindow")) {
+                                        window = .clustersOption("deoptimConvergenceWindow"),
+                                        failValue = .deoptimFailVal) {
   if (!length(popvals)) return(NULL)
   now <- length(popvals)
   ref <- which(gens <= gens[now] - window)
   if (!length(ref)) return(NULL)
-  cur <- .usablePopvals(popvals[[now]])
-  old <- .usablePopvals(popvals[[max(ref)]])
+  cur <- .usablePopvals(popvals[[now]], failValue)
+  old <- .usablePopvals(popvals[[max(ref)]], failValue)
   if (length(cur) < 4L || length(old) < 4L) return(NULL)
   se <- 1.2533 * stats::sd(cur) / sqrt(length(cur))
   spreadOld <- stats::mad(old)
@@ -667,10 +677,10 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
        spreadChange = if (spreadOld > 0) abs(stats::mad(cur) - spreadOld) / spreadOld else Inf)
 }
 
-## Population values that are values: finite and below the `1e6` fail sentinel
-.usablePopvals <- function(v) {
+## Population values that are values: finite and below the fail value
+.usablePopvals <- function(v, failValue = .deoptimFailVal) {
   v <- suppressWarnings(as.numeric(v))
-  v[is.finite(v) & v < 1e6]
+  v[is.finite(v) & v < failValue]
 }
 
 controlSet <- function(control, ...) {
@@ -804,9 +814,9 @@ termsInDEoptim <- function(fireSense_spreadFormula, thresh, numParams) {
 
 
 ## Best, 10th percentile and median of each generation's population (failed trials left out)
-.populationByGeneration <- function(popvals, gens) {
+.populationByGeneration <- function(popvals, gens, failValue = .deoptimFailVal) {
   rows <- lapply(seq_along(popvals), function(i) {
-    v <- .usablePopvals(popvals[[i]])
+    v <- .usablePopvals(popvals[[i]], failValue)
     if (!length(v)) return(NULL)
     data.frame(gen = gens[i], best = min(v), q10 = unname(stats::quantile(v, 0.1)), median = stats::median(v))
   })

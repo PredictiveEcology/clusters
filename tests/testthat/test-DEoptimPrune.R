@@ -85,5 +85,5 @@ test_that("DEoptimIterative() passes the bound to the objective function as prun
   ## chunk -- the bound changes every generation and must not become part of the chunk's key.
   src <- paste(deparse(DEoptimIterative), collapse = "\n")
   expect_match(src, "pruneAbove")
-  expect_match(src, "\\.prunePopulationBound\\(popval\\)")
+  expect_match(src, "\\.prunePopulationBound\\(popval,\\s+failValue\\)")
 })

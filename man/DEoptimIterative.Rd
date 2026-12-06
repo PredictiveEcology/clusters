@@ -18,7 +18,8 @@ DEoptimIterative(
   .verbose = TRUE,
   plotEvery = 25L,
   progressFile = NULL,
-  convergence = NULL
+  convergence = NULL,
+  failValue = .deoptimFailVal
 )
 
 DEoptimIterative2(...)
@@ -62,6 +63,12 @@ allowed, as a fraction of the earlier spread). What is missing comes from
 \code{options(clusters.deoptimConvergenceWindow, clusters.deoptimMinGenerations, clusters.deoptimConvergenceSE, clusters.deoptimConvergenceSDChange)}, then the defaults (300, 350, 1, 0.1); see \link{deoptimConvergence}.
 These are not in the cache key of any chunk, so a fit that stopped early resumes from its cached
 generations and continues when rerun with a stricter rule.}
+
+\item{failValue}{The value \code{fn} returns for a parameter set it refuses. Members at or above it, and
+non-finite members, count as refused: they are not re-scored, set no prune bound, and are left out
+of the convergence check and the progress figures. The default, \code{1e6}, suits an objective whose
+real values stay below it; one whose values can exceed it (e.g. a negative log-likelihood summed over
+many cells) should refuse with \code{Inf} and pass \code{failValue = Inf}.}
 }
 \value{
 A list with one \code{\link[DEoptim:DEoptim]{DEoptim::DEoptim()}} result per chunk run, in order.
@@ -75,7 +82,7 @@ draws progress figures with \code{SpaDES.core::Plots()} when \code{figurePath} i
 once the population has stopped improving (see \code{.deoptimPopulationConverged()}).
 }
 \details{
-A first chunk after which every member holds the objective's fail value (\code{1e6}: the objective
+A first chunk after which every member holds the objective's fail value (\code{failValue}: the objective
 refused every parameter set) cannot be fitted from, so the call stops with an error of class
 \code{deoptimNoFeasibleMember} (elements \code{generations} and \code{failVal}); a caller can catch it and start
 again from a population the objective accepts (\code{control$initialpop}). Such members are never

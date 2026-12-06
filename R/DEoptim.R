@@ -285,7 +285,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
                               # doObjFunAssertions, Nreps, objFunCoresInternal, thresh, rep,
                               .plots, figurePath, cachePath, runName = 1, .verbose = TRUE,
                               plotEvery = 25L, progressFile = NULL, convergence = NULL,
-                              failValue = .deoptimFailVal) {
+                              failValue = 1e6) {
   DE <- list()
   convergence <- deoptimConvergence(convergence)
   progressFile <- .progressStart(progressFile, figurePath, runName)

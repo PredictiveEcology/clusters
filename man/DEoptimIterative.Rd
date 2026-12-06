@@ -19,7 +19,7 @@ DEoptimIterative(
   plotEvery = 25L,
   progressFile = NULL,
   convergence = NULL,
-  failValue = .deoptimFailVal
+  failValue = 1e+06
 )
 
 DEoptimIterative2(...)

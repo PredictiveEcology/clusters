@@ -25,3 +25,7 @@ jobs:
   R-CMD-check:
     uses: PredictiveEcology/actions/.github/workflows/R-CMD-check.yaml@main
     secrets: inherit
+    with:
+      # R 4.3, the oldest R in Depends, without suggested packages: ggpubr's chain reaches
+      # Deriv, which needs R >= 4.5, so the suggested packages can't install there.
+      extra-config: '[{"config":{"os":"ubuntu-latest","nosuggests":true,"r":"4.3"}}]'

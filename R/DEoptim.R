@@ -673,8 +673,14 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
   se <- 1.2533 * stats::sd(cur) / sqrt(length(cur))
   spreadOld <- stats::mad(old)
   list(window = window, gen = gens[now],
-       medianDropSE = if (se > 0) (stats::median(old) - stats::median(cur)) / se else Inf,
-       spreadChange = if (spreadOld > 0) abs(stats::mad(cur) - spreadOld) / spreadOld else Inf)
+       medianDropSE = .changeRatio(stats::median(old) - stats::median(cur), se),
+       spreadChange = .changeRatio(abs(stats::mad(cur) - spreadOld), spreadOld))
+}
+
+## `change / scale`, where a zero scale (a population whose members all hold the same value) gives 0 for no
+## change and Inf for any; it gave Inf for both, so a population that had settled on one value never stopped
+.changeRatio <- function(change, scale) {
+  if (scale > 0) change / scale else if (change > 0) Inf else 0
 }
 
 ## Population values that are values: finite and below the fail value

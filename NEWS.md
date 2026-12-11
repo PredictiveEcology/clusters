@@ -1,5 +1,7 @@
 # clusters (development version)
 
+* `DEoptimIterative()`'s early stop now stops a fit whose population has settled on one value. When every member held the same value, the median's standard error and the spread were 0, and the rule read that as not converged (mpbRedTopSpread 2026-12-11: the whole population scored 8918.169 from about generation 500, and the fit ran on to `itermax`, 1000).
+
 * New `DEoptimIterative(failValue = )`: the value the objective returns for a parameter set it refuses (default `1e6`, as before). Values at or above it, and non-finite values, are treated as refused. An objective whose real values can exceed 1e6 should refuse with `Inf` and pass `failValue = Inf`: a negative log-likelihood summed over 62,734 cells (mpbRedTopSpread at 250 m, 2026-12-05) scored 3.08e6 at best, and the fit stopped with `deoptimNoFeasibleMember` after its first generation.
 
 * Fits whose `control` went through `controlSet()` now get their own cache keys. `controlSet()` rebuilt `control` with `DEoptim.control()` and dropped `clusterSetup()`'s digest of the shipped data, so every such fit had the same key and loaded the first fit cached (MPB 2026-12-04: every training window of three study areas got one fit). It also calls `DEoptim::DEoptim.control()`, so DEoptim need not be attached.

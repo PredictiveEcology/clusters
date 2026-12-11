@@ -177,3 +177,16 @@ test_that("the objective-function figure draws best, 10th percentile and median,
   expect_match(gg$labels$subtitle, "Over the last 300 generations: median improved")
   expect_match(clusters:::ggPlotFnPopulation(p, NULL)$labels$subtitle, "not enough generations")
 })
+
+test_that("a population whose members all hold one value stops", {
+  ## mpbRedTopSpread 2026-12-11: every member scored 8918.169 from generation ~500, and the fit ran to 1000
+  improving <- lapply(1:200, function(g) pop(9000 - g / 2))
+  settled <- lapply(1:300, function(g) rep(8918.169, 60))
+  popvals <- c(improving, settled)
+  expect_true(.deoptimPopulationConverged(popvals, seq_along(popvals), window = 100L, minGenerations = 150L))
+  ## not while it is still settling: one window back the members still differed
+  expect_false(.deoptimPopulationConverged(popvals[1:250], 1:250, window = 100L, minGenerations = 150L))
+  ## a collapsed population that has improved since is not converged
+  lower <- c(rep(list(rep(9000, 60)), 200), rep(list(rep(8900, 60)), 200))
+  expect_false(.deoptimPopulationConverged(lower[1:250], 1:250, window = 100L, minGenerations = 150L))
+})

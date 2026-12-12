@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   R-CMD-check:
-    uses: PredictiveEcology/actions/.github/workflows/R-CMD-check.yaml@nosuggests-hard-deps
+    uses: PredictiveEcology/actions/.github/workflows/R-CMD-check.yaml@main
     secrets: inherit
     with:
       # R 4.3, the oldest R in Depends, without suggested packages: ggpubr's chain reaches

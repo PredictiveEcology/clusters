@@ -142,11 +142,17 @@ test_that("a DEoptim setting clusterSetup() does not know is an error, not silen
     "Not DEoptim.control\\(\\) settings: cc")
 })
 
-test_that("NP is exactly the number of workers in the cluster", {
+test_that("NP is the caller's when given, else the number of workers in the cluster", {
   expect_identical(clusters:::.clusterNP(NP = NULL, nWorkers = 57L), 57L)
-  expect_message(np <- clusters:::.clusterNP(NP = 100L, nWorkers = 57L), "57")
-  expect_identical(np, 57L)
+  expect_identical(clusters:::.clusterNP(NP = NA, nWorkers = 57L), 57L)
   expect_error(clusters:::.clusterNP(NP = NULL, nWorkers = 3L), "at least 4")
+  ## a requested NP stands, above or below the worker count (2026-12-14: MPB fits wanted 4 x the
+  ## 30 workers for 8-11 parameters; it was forced back to 30)
+  expect_identical(expect_silent(clusters:::.clusterNP(NP = 120L, nWorkers = 30L)), 120L)
+  expect_message(np <- clusters:::.clusterNP(NP = 100L, nWorkers = 57L), "not a multiple of the 57")
+  expect_identical(np, 100L)
+  expect_identical(clusters:::.clusterNP(NP = 6, nWorkers = 3L), 6L)
+  expect_error(clusters:::.clusterNP(NP = 3L, nWorkers = 30L), "at least 4")
   ## no cluster: the requested NP stands
   expect_identical(clusters:::.clusterNP(NP = 120L, nWorkers = 0L), 120L)
 })

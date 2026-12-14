@@ -61,7 +61,9 @@ requestedWorkers <- function(cores, nCoresNeeded = 100) {
 #' @param initialpop Optional matrix of starting parameter sets, one row per population member. With more
 #'   rows than the cluster has workers (`NP`), the first `NP` rows are used; fewer is an error. With no
 #'   cluster and no `NP`, `NP` is its number of rows.
-#' @param NP Integer; number of population members. Defaults to DEoptim's own rule when `NULL`.
+#' @param NP Integer; number of population members, at least 4. When `NULL`, the number of workers the
+#'   cluster is built with (one member per worker). A larger `NP` queues members on the workers, so a
+#'   generation takes `ceiling(NP / workers)` rounds.
 #' @param cores Character vector of host names, a host named more than once asks for that many workers in all (the planner places them, see [plan_psock_min()]), or a number for that many on localhost.
 #' @param logPath Path for worker output (`outfile` of the PSOCK cluster). Each host writes its own copy.
 #' @param libPath The project library, or several (a dev library, then a stable one): the master copy. Each, except R's own, is mirrored to every host in order, and workers load from them.
@@ -73,11 +75,11 @@ requestedWorkers <- function(cores, nCoresNeeded = 100) {
 #'   workers as its free memory holds, at the memory per worker that fit recorded the last time it ran; see
 #'   [plan_psock_min()] for what is used without a record (`options(clusters.workerMemoryGB)`, unset: no cap).
 #'   Hosts keep `options(clusters.memoryHeadroom)` (default 0.1) of their memory free (none inside a Slurm job, whose allocation is its own). When memory leaves
-#'   fewer workers than `nCoresNeeded`, the cluster is built smaller (with a message naming the hosts) and
-#'   `NP` follows the workers.
+#'   fewer workers than `nCoresNeeded`, the cluster is built smaller (with a message naming the hosts) and,
+#'   when `NP` was not given, `NP` follows the workers.
 #' @param controlArgs Named list of further [DEoptim::DEoptim.control()] settings (for example
 #'   `CR`, `F`, `c`, `p`, `reltol`), added to the returned control so they reach DEoptim. A name
-#'   `DEoptim.control()` does not have is an error. `NP` is still the number of workers built, and
+#'   `DEoptim.control()` does not have is an error. `NP` is set by the `NP` argument (or there, when the argument is `NULL`), and
 #'   `cluster` and `parallelType` are set here.
 #' @export
 #' @returns A list of items that can be passed to `DEoptim.control()`. When `objsNeeded` is given,
@@ -209,7 +211,7 @@ clusterSetup <- function(messagePrefix = "DEoptim_",
   if (is.null(NP)) NP <- controlArgs$NP
   control <- utils::modifyList(control, controlArgs[setdiff(names(controlArgs), "NP")])
 
-  ## NP is exactly the number of workers: DEoptim evaluates one population member per worker.
+  ## NP is the caller's when given, else the number of workers built (one member per worker).
   control$NP <- .clusterNP(NP, nWorkers = if (is.null(cores)) 0L else length(cores))
   ## A starting population must have exactly NP rows for DEoptim; the caller cannot know NP before the
   ## cluster is built, so it may give more rows than workers and the first NP are used.

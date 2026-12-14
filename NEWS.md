@@ -1,5 +1,7 @@
 # clusters (development version)
 
+* `clusterSetup(NP = )` is used as given (at least 4). It was always replaced by the number of workers, so a fit could not have a larger population than its cluster (mpbRedTopSpread 2026-12-14: 8 to 11 parameters on 30 workers, and two seeds of one fit stopped 23 log-likelihood units apart). With `NP = NULL`, `NP` is still the number of workers. A larger `NP` queues members on the workers, so each generation takes `ceiling(NP / workers)` rounds. Callers that passed an `NP` that was being ignored, such as FireSense's `NP = 100`, now get it.
+
 * clusters needs R >= 4.3 (was 4.2), as reproducible and Require do; CI now checks it on R 4.3.
 
 * `DEoptimIterative()`'s early stop now stops a fit whose population has settled on one value. When every member held the same value, the median's standard error and the spread were 0, and the rule read that as not converged (mpbRedTopSpread 2026-12-11: the whole population scored 8918.169 from about generation 500, and the fit ran on to `itermax`, 1000).

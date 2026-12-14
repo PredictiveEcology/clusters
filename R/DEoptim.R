@@ -95,17 +95,25 @@
          round(wallSeconds / max(1, generations), 1), " s per generation")
 }
 
-## NP for a cluster of `nWorkers`. DEoptim evaluates the population one member per worker, so a
-## larger NP leaves members queued behind busy workers and a smaller one leaves workers idle.
+## NP for a cluster of `nWorkers`: the caller's NP when given, else one member per worker. parApply()
+## spreads the population over the workers, so an NP above the worker count queues members (a
+## generation takes ceiling(NP / nWorkers) rounds) and one below it leaves workers idle.
 .clusterNP <- function(NP, nWorkers) {
   nWorkers <- as.integer(nWorkers)
+  if (!is.null(NP) && !is.na(NP)) {
+    NP <- as.integer(NP)
+    if (NP < 4L)
+      stop("DEoptim needs at least 4 population members; NP = ", NP, " was requested.", call. = FALSE)
+    if (length(nWorkers) && nWorkers > 0L && NP %% nWorkers != 0L)
+      message("NP = ", NP, " is not a multiple of the ", nWorkers, " workers, so some workers sit idle ",
+              "in each generation's last round")
+    return(NP)
+  }
   if (!length(nWorkers) || nWorkers == 0L) return(NP)
   if (nWorkers < 4L)
     stop("DEoptim needs at least 4 population members, one per worker, but the cluster has only ",
          nWorkers, " worker(s). Wait for free cores (options(clusters.waitForCores = )) or run ",
-         "fewer fits at once.", call. = FALSE)
-  if (!is.null(NP) && !is.na(NP) && !identical(as.integer(NP), nWorkers))
-    message("NP set to ", nWorkers, ", the number of workers in the cluster (", NP, " was requested)")
+         "fewer fits at once, or give NP.", call. = FALSE)
   nWorkers
 }
 
@@ -1040,10 +1048,10 @@ workerSpeed <- function(evaluations, by = c("host", "worker")) {
     return(control)
   }
   if (NROW(pop) < NP)
-    stop("initialpop has ", NROW(pop), " rows but the population (the number of workers) is ", NP,
+    stop("initialpop has ", NROW(pop), " rows but the population (NP) is ", NP,
          "; give at least NP rows", call. = FALSE)
   if (NROW(pop) > NP) {
-    message("initialpop has ", NROW(pop), " rows; using the first ", NP, " (the number of workers)")
+    message("initialpop has ", NROW(pop), " rows; using the first ", NP, " (NP)")
     control$initialpop <- pop[seq_len(NP), , drop = FALSE]
   }
   control

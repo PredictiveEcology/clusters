@@ -35,7 +35,9 @@ clusterSetup(
 rows than the cluster has workers (\code{NP}), the first \code{NP} rows are used; fewer is an error. With no
 cluster and no \code{NP}, \code{NP} is its number of rows.}
 
-\item{NP}{Integer; number of population members. Defaults to DEoptim's own rule when \code{NULL}.}
+\item{NP}{Integer; number of population members, at least 4. When \code{NULL}, the number of workers the
+cluster is built with (one member per worker). A larger \code{NP} queues members on the workers, so a
+generation takes \code{ceiling(NP / workers)} rounds.}
 
 \item{cores}{Character vector of host names, a host named more than once asks for that many workers in all (the planner places them, see \code{\link[=plan_psock_min]{plan_psock_min()}}), or a number for that many on localhost.}
 
@@ -53,15 +55,15 @@ cluster and no \code{NP}, \code{NP} is its number of rows.}
 
 \item{controlArgs}{Named list of further \code{\link[DEoptim:DEoptim.control]{DEoptim::DEoptim.control()}} settings (for example
 \code{CR}, \code{F}, \code{c}, \code{p}, \code{reltol}), added to the returned control so they reach DEoptim. A name
-\code{DEoptim.control()} does not have is an error. \code{NP} is still the number of workers built, and
+\code{DEoptim.control()} does not have is an error. \code{NP} is set by the \code{NP} argument (or there, when the argument is \code{NULL}), and
 \code{cluster} and \code{parallelType} are set here.}
 
 \item{runName}{The \code{runName} the fit will be given in \code{\link[=DEoptimIterative]{DEoptimIterative()}}. A host gets at most as many
 workers as its free memory holds, at the memory per worker that fit recorded the last time it ran; see
 \code{\link[=plan_psock_min]{plan_psock_min()}} for what is used without a record (\code{options(clusters.workerMemoryGB)}, unset: no cap).
 Hosts keep \code{options(clusters.memoryHeadroom)} (default 0.1) of their memory free (none inside a Slurm job, whose allocation is its own). When memory leaves
-fewer workers than \code{nCoresNeeded}, the cluster is built smaller (with a message naming the hosts) and
-\code{NP} follows the workers.}
+fewer workers than \code{nCoresNeeded}, the cluster is built smaller (with a message naming the hosts) and,
+when \code{NP} was not given, \code{NP} follows the workers.}
 }
 \value{
 A list of items that can be passed to \code{DEoptim.control()}. When \code{objsNeeded} is given,

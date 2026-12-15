@@ -1,5 +1,7 @@
 # clusters (development version)
 
+* `DEoptimIterative()` sends the objective function and its arguments to each worker once, not with every generation. DEoptim sends `fn` and its arguments to every worker in every generation (`parApply()`); through the ssh tunnels a 1 MB objective took ~0.26 s per worker, so mpbRedTopSpread's kevan fits spent 16 of each generation's 26 s starting the 60 evaluations, which took at most 3 s. Each worker now holds the objective (`.shipObjective()`, sent again only to a new worker or for another objective) and DEoptim sends a small caller (`.shippedObjective()`). 16 workers, a 1 MB objective, 1 s evaluations: 11.5 s per generation before, 3.9 s after. Results and cache keys are unchanged.
+
 * clusters needs R >= 4.3 (was 4.2), as reproducible and Require do; CI now checks it on R 4.3.
 
 * `DEoptimIterative()`'s early stop now stops a fit whose population has settled on one value. When every member held the same value, the median's standard error and the spread were 0, and the rule read that as not converged (mpbRedTopSpread 2026-12-11: the whole population scored 8918.169 from about generation 500, and the fit ran on to `itermax`, 1000).

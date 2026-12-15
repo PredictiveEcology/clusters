@@ -26,6 +26,34 @@
                   .deoptimRecordFields)
 }
 
+## Give the workers of `cl` that do not hold it yet the objective `fn` and its arguments `dotsList`, as
+## `id` (a digest of both): each worker keeps one objective, in its global environment. A rebuilt or
+## new worker holds none and gets it; one holding another objective gets this one. Returns the indices
+## of the workers sent to, invisibly.
+.shipObjective <- function(cl, fn, dotsList, id) {
+  stopifnot(is.character(id), length(id) == 1L)
+  held <- vapply(parallel::clusterCall(cl, .heldObjectiveId), as.character, character(1))
+  need <- which(held != id)
+  if (length(need))
+    parallel::clusterCall(cl[need], .holdObjective, fn, dotsList, id)
+  invisible(need)
+}
+
+.heldObjectiveId <- function() get0(".clustersObjectiveId", envir = globalenv(), inherits = FALSE, ifnotfound = "")
+
+.holdObjective <- function(fn, dotsList, id) {
+  assign(".clustersObjective", fn, envir = globalenv())
+  assign(".clustersObjectiveDots", dotsList, envir = globalenv())
+  assign(".clustersObjectiveId", id, envir = globalenv())
+  NULL
+}
+
+## The objective a worker holds (.shipObjective()), called on `par` with its arguments
+.shippedObjective <- function(par) {
+  do.call(get(".clustersObjective", envir = globalenv()),
+          c(list(par), get(".clustersObjectiveDots", envir = globalenv())), quote = TRUE)
+}
+
 ## `fn`, except that a parameter set whose value is already known returns that value instead of
 ## being evaluated again, and every new evaluation is recorded with its elapsed seconds. Built in its
 ## own small frame, not in the caller's, because DEoptim sends this closure to the workers.
@@ -55,7 +83,7 @@
 ## (`known`) come from the lookup instead. The final population's values are returned as
 ## `member$popval`, which seeds the next chunk, also when this chunk is loaded from the cache; every
 ## new evaluation's seconds, value, host, pid, start, end and the worker's peak memory as `member$evaluations`.
-.DEoptimChunk <- function(fn, lower, upper, control, known, dotsList) {
+.DEoptimChunk <- function(fn, lower, upper, control, known, dotsList, shipId = NULL) {
   memoFn <- .memoObjFun(fn, known$keys, known$vals)
   seed <- if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) get(".Random.seed", envir = globalenv())
   ## If a worker dies, the chunk runs again on a rebuilt cluster (see .runWithRebuild()), from the same
@@ -64,9 +92,17 @@
     if (!is.null(seed)) assign(".Random.seed", seed, envir = globalenv())
     invisible(.deoptimRecordTakeAll(cl))   # nothing left over from an interrupted chunk
     if (!is.null(cl)) control$cluster <- cl
+    ## DEoptim sends its fn and arguments to every worker with every generation (parApply). They can be
+    ## large (mpbRedTopSpread's objective, ~1 MB: 16 of a generation's 26 s went to sending it, ~0.26 s a
+    ## worker through the ssh tunnels). With `shipId`, each worker gets them once (.shipObjective()), and
+    ## DEoptim sends only a small function that calls the worker's copy.
+    shipped <- !is.null(cl) && !is.null(shipId)
+    if (shipped) .shipObjective(cl, fn, dotsList, shipId)
     ## quote = TRUE: an argument that is code (e.g. a quote({...})) reaches fn as is, not run here
     out <- do.call(DEoptim::DEoptim,
-                   c(list(fn = memoFn, lower = lower, upper = upper, control = control), dotsList),
+                   c(list(fn = if (shipped) .memoObjFun(.shippedObjective, known$keys, known$vals) else memoFn,
+                          lower = lower, upper = upper, control = control),
+                     if (!shipped) dotsList),
                    quote = TRUE)
     list(out = out, recs = .deoptimRecordTakeAll(cl))
   }
@@ -399,9 +435,12 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
         control = control,
         known = known,
         dotsList = objFunArgs,
+        ## the workers hold fn and its arguments under this id, sent once instead of every generation;
+        ## it is fixedDigest, which is already in the key
+        shipId = if (!is.null(control$cluster)) paste(unlist(fixedDigest), collapse = ""),
         ## fn and its arguments are in fixedDigest; initialpop, NP and strategy in controlForCache;
         ## the chunk's length is not in controlForCache, and chunks of different lengths differ
-        omitArgs = c("fn", "control", "known", "dotsList"),
+        omitArgs = c("fn", "control", "known", "dotsList", "shipId"),
         ## With re-scoring, the values the carried members hold are running means, which the initial
         ## population alone no longer determines; they join the key. Without it the key is unchanged.
         .cacheExtra = c(list(controlForCache, fixedDigest, iter, chunkLengths[iter]),

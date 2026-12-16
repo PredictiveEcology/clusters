@@ -24,6 +24,7 @@ runChunked <- function(itermax, iterStep, cachePath, calls, fn = function(par) s
   withr::local_options(reproducible.cachePath = cachePath,
                        reproducible.useCache = FALSE,       # what spades.useCache = "eventsOnly" does
                        clusters.cacheDEoptimIterations = TRUE)
+  set.seed(1)    # the random-number state a chunk starts from is in its cache key: a resumed run starts from the same
   msgs <- testthat::capture_messages(suppressWarnings(
     DE <- clusters:::DEoptimIterative(fn, lower = lower, upper = upper,
                                        control = list(NP = 8L, strategy = 2L, itermax = itermax, trace = FALSE),

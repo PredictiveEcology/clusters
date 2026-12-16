@@ -78,6 +78,12 @@
   }
 }
 
+## The random-number state of this session (NULL before the first draw), and the way back to one.
+.rngState <- function() {
+  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) get(".Random.seed", envir = globalenv())
+}
+.rngRestore <- function(seed) if (!is.null(seed)) assign(".Random.seed", seed, envir = globalenv())
+
 ## `control$itermax` DEoptim generations from `control$initialpop` that cost only the new trial
 ## evaluations: DEoptim evaluates its initial population first, and the carried population's values
 ## (`known`) come from the lookup instead. The final population's values are returned as
@@ -85,11 +91,11 @@
 ## new evaluation's seconds, value, host, pid, start, end and the worker's peak memory as `member$evaluations`.
 .DEoptimChunk <- function(fn, lower, upper, control, known, dotsList, shipId = NULL) {
   memoFn <- .memoObjFun(fn, known$keys, known$vals)
-  seed <- if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) get(".Random.seed", envir = globalenv())
+  seed <- .rngState()
   ## If a worker dies, the chunk runs again on a rebuilt cluster (see .runWithRebuild()), from the same
   ## random-number state, so it draws the same trial vectors.
   attempt <- function(cl) {
-    if (!is.null(seed)) assign(".Random.seed", seed, envir = globalenv())
+    .rngRestore(seed)
     invisible(.deoptimRecordTakeAll(cl))   # nothing left over from an interrupted chunk
     if (!is.null(cl)) control$cluster <- cl
     ## DEoptim sends its fn and arguments to every worker with every generation (parApply). They can be
@@ -111,6 +117,9 @@
   if (!identical(ran$cluster, control$cluster)) .deoptimRecord$cluster <- ran$cluster
   out <- ran$value$out
   recs <- ran$value$recs
+  ## where the draws left the random-number state: a chunk loaded from the cache sets it again (see
+  ## .rngRestore()), so the next chunk starts where it would have in an uninterrupted fit
+  out$rngEnd <- .rngState()
   keys <- c(known$keys, recs$keys)
   vals <- c(known$vals, recs$vals)
   out$member$popval <- unname(vals[match(apply(out$member$pop, 1, .parKey), keys)])
@@ -232,7 +241,11 @@
   ## fail value, nothing was to be re-scored, and the master died in the objective's fallback).
   if (!NROW(pop)) return(numeric(0))
   f <- .rescoreFn(fn, args, parNames)
-  if (is.null(cl)) apply(pop, 1, f) else parallel::parApply(cl, pop, 1, f)
+  vals <- if (is.null(cl)) apply(pop, 1, f) else parallel::parApply(cl, pop, 1, f)
+  ## Without a cluster the objective runs here, and may draw random numbers (a noisy objective): the
+  ## state it left is kept for a re-score loaded from the cache (see .rngRestore())
+  attr(vals, "rngEnd") <- .rngState()
+  vals
 }
 
 ## The objective's fail value: a member at or above it was refused, not scored (see .prunePopulationBound).
@@ -442,8 +455,11 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
         ## the chunk's length is not in controlForCache, and chunks of different lengths differ
         omitArgs = c("fn", "control", "known", "dotsList", "shipId"),
         ## With re-scoring, the values the carried members hold are running means, which the initial
-        ## population alone no longer determines; they join the key. Without it the key is unchanged.
-        .cacheExtra = c(list(controlForCache, fixedDigest, iter, chunkLengths[iter]),
+        ## population alone no longer determines; they join the key.
+        ## DEoptim draws its trial vectors from the random-number state the chunk starts with, so fits
+        ## that differ only in their seed must not share chunks.
+        .cacheExtra = c(list(controlForCache, fixedDigest, iter, chunkLengths[iter],
+                             reproducible::.robustDigest(.rngState())),
                         if (rescoreEvery > 0L) list(reproducible::.robustDigest(known))),
         cacheId = cacheIds[[iter]],
         .functionName = paste0("DEoptimForCache_", runName, "_", iter),
@@ -452,6 +468,9 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
         useCache = getOption("clusters.cacheDEoptimIterations", TRUE),
         verbose = .verbose
       )
+      ## computed or replayed, the next chunk starts from the state this one ended in (a chunk cached
+      ## before `rngEnd` was saved has none, and leaves the state as it is)
+      .rngRestore(DE[[iter]]$rngEnd)
       ## a worker died in this generation: go on with the cluster that replaced it
       if (!is.null(.deoptimRecord$cluster)) {
         control$cluster <- .deoptimRecord$cluster
@@ -521,10 +540,12 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
             omitArgs = c("fn", "cl"),
             ## the same population can be re-scored at two points; its evaluations so far tell them apart
             .cacheExtra = list(fixedDigest, chunkEnds[iter], .rescoreMeans(rescoreStats, popKeys[toScore]),
-                               rescoreStats$n[match(popKeys[toScore], rescoreStats$keys)]),
+                               rescoreStats$n[match(popKeys[toScore], rescoreStats$keys)],
+                               reproducible::.robustDigest(.rngState())),
             .functionName = paste0("DEoptimRescore_", runName, "_", iter),
             useCache = getOption("clusters.cacheDEoptimIterations", TRUE),
             verbose = .verbose)
+          .rngRestore(attr(vals, "rngEnd"))
           before <- .rescoreMeans(rescoreStats, popKeys)
           rescoreStats <- .rescoreAdd(rescoreStats, popKeys[toScore], as.numeric(vals))
           popval <- .rescoreMeans(rescoreStats, popKeys)

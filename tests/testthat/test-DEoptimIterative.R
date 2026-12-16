@@ -35,6 +35,7 @@ runDE <- function(itermax, cachePath, counter, NP = 8L, strategy = 2L, cluster =
   withr::local_options(reproducible.cachePath = cachePath,
                        ## what spades.useCache = "eventsOnly" does to nested Cache() calls
                        reproducible.useCache = FALSE)
+  set.seed(1)    # the random-number state a generation starts from is in its cache key: a resumed run starts from the same
   suppressWarnings(suppressMessages(
     clusters:::DEoptimIterative(fn, lower = lower, upper = upper, control = control,
                                  figurePath = FALSE, progressFile = FALSE, .plots = NULL, cachePath = cachePath,

@@ -30,6 +30,7 @@ runPlotted <- function(itermax, cachePath, iterStep, plotted, cacheIterations = 
     visualizeDEoptimLines = function(...) NULL,
     visualizeDE = function(...) NULL,
     .package = "clusters")
+  set.seed(1)    # the random-number state a generation starts from is in its cache key: a resumed run starts from the same
   msgs <- testthat::capture_messages(suppressWarnings(
     clusters:::DEoptimIterative(fn, lower = lower, upper = upper,
                                  control = list(NP = 8L, strategy = 2L, itermax = itermax, trace = FALSE),

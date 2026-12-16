@@ -43,7 +43,8 @@ test_that("a fit stopped early resumes from its cached generations when rerun wi
   fresh <- fit(withr::local_tempdir(), minGenerations = 8L)         # the stricter fit with no cache
   expect_gt(length(strict$DE), length(lax$DE))                      # it continued ...
   expect_identical(length(strict$DE), length(fresh$DE))
-  ## ... evaluating only the new generations: NP = 8 objective calls each, where the cache-less fit needs all
-  expect_identical(strict$calls, 8L * (length(strict$DE) - length(lax$DE)))
+  ## ... evaluating only the new generations: what the cache-less fit evaluates after the lax fit's
+  ## generations (not NP per generation: a trial vector equal to a carried member is not evaluated again)
+  expect_identical(strict$calls, fresh$calls - lax$calls)
   expect_lt(strict$calls, fresh$calls)
 })

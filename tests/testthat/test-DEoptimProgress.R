@@ -8,6 +8,7 @@ progressCols <- c("time", "generation", "variable", "best", "q10", "median", "q9
 runFit <- function(cachePath, progressFile = NULL, itermax = 3, runName = "prog") {
   withr::local_options(reproducible.cachePath = cachePath, reproducible.useCache = FALSE,
                        clusters.cacheDEoptimIterations = TRUE, .local_envir = parent.frame())
+  set.seed(1)    # the random-number state a generation starts from is in its cache key: a resumed run starts from the same
   suppressMessages(withCallingHandlers(
     clusters:::DEoptimIterative(
       function(par) sum((par - 0.3)^2), lower = c(a = 0, b = 0), upper = c(a = 1, b = 1),

@@ -70,9 +70,10 @@ reservationsPath <- function(path = getOption("clusters.reservationsPath")) {
                                 timeoutMinutes = getOption("clusters.allocationLockMinutes", 5)) {
   file <- file.path(dirname(reservationsPath(path)), "allocation.lock")
   lck <- filelock::lock(file, timeout = timeoutMinutes * 60 * 1000)
+  ## classed, so a build that is waiting for cores anyway (.allocateWhenAvailable()) keeps waiting
   if (is.null(lck))
-    stop("another cluster held the allocation lock (", file, ") for ", timeoutMinutes, " minutes",
-         call. = FALSE)
+    stop(errorCondition(paste0("another cluster held the allocation lock (", file, ") for ", timeoutMinutes,
+                               " minutes"), class = "clustersAllocationLockBusy"))
   on.exit(filelock::unlock(lck), add = TRUE)
   force(expr)
 }

@@ -1,6 +1,6 @@
 ## 2026-10-09: placement booked only cores. Host `core` (187 GB) was filled to 187.1 GB by DEoptim workers and
 ## hung for 1.5 h, killing every fit with a worker there. A host now gets only as many workers as its free
-## memory holds, from what the same fit used last time (fitMemory.rds), else clusters.workerMemoryGB.
+## memory holds, from what the same fit used last time (fitMemorySummary.rds), else clusters.workerMemoryGB.
 
 memNodes <- function(avail, total = 100, free = 40, host = letters[seq_along(avail)], cores = 48L)
   data.frame(host = host, cores_total = cores, free_est = free, loadavg_5 = 0,
@@ -31,7 +31,7 @@ test_that("memory per worker comes from the latest fitMemory record of the same 
   expect_equal(clusters:::.memPerWorkerGB("elf1"), c(median = 2, max = 5))
   file <- clusters:::.fitMemoryFile()
   got <- readRDS(file)
-  got$time[got$id == "elf1_1"] <- Sys.time() - 3600
+  got$time[got$runName == "elf1"] <- Sys.time() - 3600
   saveRDS(got, file)
   clusters:::.recordFitMemory(list(mkMem("h", 1:3, c(1, 2, 3))), runName = "elf1", id = "elf1_2")
   expect_equal(clusters:::.memPerWorkerGB("elf1"), c(median = 2, max = 3))   # the most recent, not the largest
@@ -60,7 +60,7 @@ test_that("with no records at all clusters.workerMemoryGB is used, and with no o
   clusters:::.recordFitMemory(list(mkMem("h", 1L, 20)), runName = "old", id = "old_1")
   file <- clusters:::.fitMemoryFile()
   got <- readRDS(file); got$time <- Sys.time() - 40 * 86400; saveRDS(got, file)
-  expect_equal(clusters:::.memPerWorkerGB("elf1"), 6)
+  expect_equal(clusters:::.memPerWorkerGB("old"), 6)
 })
 
 test_that("a booked memGB lowers another build's capacity within the grace window only", {
@@ -90,17 +90,17 @@ test_that("recording writes one row per chunk and replaces by id", {
   ## two hosts, four workers; a worker's peak is its largest reading; NA where unreadable
   ev <- mkMem(c("a", "a", "a", "b", "b", "c"), c(1L, 1L, 2L, 7L, 8L, 9L), c(1, 3, 2, 4, 6, NA))
   clusters:::.recordFitMemory(list(ev), runName = "elf1", id = "elf1_1")
-  got <- readRDS(file.path(d, "fitMemory.rds"))
+  got <- readRDS(file.path(d, "fitMemorySummary.rds"))
   expect_equal(nrow(got), 1L)
-  expect_setequal(names(got), c("runName", "id", "time", "workers", "memMedianGB", "memMaxGB"))
+  expect_setequal(names(got), c("runName", "time", "workers", "memMedianGB", "memMaxGB"))
   expect_equal(got$workers, 4L)
   expect_equal(got$memMedianGB, median(c(3, 2, 4, 6)))
   expect_equal(got$memMaxGB, 6)
   clusters:::.recordFitMemory(list(mkMem("a", 1:2, c(1, 2))), runName = "elf1", id = "elf1_2")
   clusters:::.recordFitMemory(list(mkMem("a", 1:2, c(8, 9))), runName = "elf1", id = "elf1_1")
-  got <- readRDS(file.path(d, "fitMemory.rds"))
-  expect_equal(got$id, c("elf1_2", "elf1_1"))
-  expect_equal(got$memMaxGB, c(2, 9))
+  got <- readRDS(file.path(d, "fitMemorySummary.rds"))
+  expect_equal(nrow(got), 1L)   # one row per run: the latest recorded
+  expect_equal(got$memMaxGB, 9)
   ## nothing readable, nothing recorded; a failed write is a warning
   expect_null(clusters:::.recordFitMemory(list(mkMem("a", 1L, NA_real_)), runName = "x", id = "x_1"))
   expect_null(clusters:::.recordFitMemory(list(data.frame(seconds = 1, host = "a", pid = 1L)), runName = "x", id = "x_1"))
@@ -152,7 +152,7 @@ test_that("each evaluation records its worker's peak memory", {
   expect_gt(clusters:::.deoptimRecordTake()$rss, 0.01)
 })
 
-test_that("DEoptimIterative() writes fitMemory.rds, one row per computed chunk", {
+test_that("DEoptimIterative() writes fitMemorySummary.rds, one row for the run", {
   skip_on_cran()
   skip_if_not_installed("DEoptim")
   skip_if_not(file.exists("/proc/self/status"))
@@ -166,8 +166,9 @@ test_that("DEoptimIterative() writes fitMemory.rds, one row per computed chunk",
                                 control = list(NP = 8L, itermax = 2L, trace = FALSE, cluster = cl),
                                 figurePath = FALSE, progressFile = FALSE, .plots = NULL, cachePath = cachePath,
                                 runName = "fm", .verbose = -1)))
-  got <- readRDS(file.path(d, "fitMemory.rds"))
-  expect_equal(got$id, c("fm_1", "fm_2"))
+  got <- readRDS(file.path(d, "fitMemorySummary.rds"))
+  expect_equal(nrow(got), 1L)
+  expect_false(file.exists(file.path(d, "fitMemory.rds")))
   expect_true(all(got$runName == "fm" & got$workers == 2L & got$memMaxGB > 0.01))
 })
 
@@ -181,7 +182,7 @@ test_that("a fit without a run name still records its memory, and the record is 
   expect_equal(nrow(readRDS(clusters:::.fitMemoryFile())), 1L)
   expect_equal(clusters:::.memPerWorkerGB("other"), 14)   # another run's record is not used: the option
   expect_no_warning(clusters:::.recordFitMemory(list(mkMem("h", 1L, 2)), runName = "", id = "pid1_2"))
-  expect_equal(nrow(readRDS(clusters:::.fitMemoryFile())), 2L)
+  expect_equal(nrow(readRDS(clusters:::.fitMemoryFile())), 1L)   # unnamed fits are one run
 })
 
 ## 2026-10-28: a run's workers were all budgeted at its largest (ELF 6.6.1: median 1.7 GB, one worker 7.9 GB),

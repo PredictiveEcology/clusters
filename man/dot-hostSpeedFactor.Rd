@@ -7,7 +7,6 @@
 .hostSpeedFactor(
   nodes,
   speeds,
-  beta = 0.75,
   days = getOption("clusters.hostSpeedDays", 30),
   halfLifeDays = getOption("clusters.hostSpeedHalfLifeDays", 1),
   priorN = getOption("clusters.hostSpeedPriorN", 100),
@@ -15,30 +14,29 @@
 )
 }
 \arguments{
-\item{nodes}{The node table (\code{host}, \code{nodename} as the records name it, \code{cores_total}, \code{cores_physical},
-\code{dimms}).}
+\item{nodes}{The node table (\code{host}, \code{nodename} as the records name it).}
 
-\item{speeds}{The data frame of \code{hostSpeed.rds} (\code{.readHostSpeeds()}), or \code{NULL}.}
+\item{speeds}{The data frame of \code{hostSpeedSummary.rds} (\code{.readHostSpeeds()}; \code{host}, \code{W}, \code{S}, \code{time}),
+or \code{NULL}.}
 
-\item{beta}{What a hyperthread adds to a core (see \code{\link[=.workerSpeed]{.workerSpeed()}}).}
+\item{days}{A host whose last record is older than this many days counts as having none;
+\code{options(clusters.hostSpeedDays)}, default 30.}
 
-\item{days}{Only rows newer than this many days count; \code{options(clusters.hostSpeedDays)}, default 30.}
-
-\item{halfLifeDays}{A row's weight halves every this many days; \code{options(clusters.hostSpeedHalfLifeDays)},
+\item{halfLifeDays}{A record's weight halves every this many days; \code{options(clusters.hostSpeedHalfLifeDays)},
 default 1.}
 
 \item{priorN}{Evaluations at which a host's correction is half applied; \code{options(clusters.hostSpeedPriorN)},
 default 100.}
 
-\item{now}{The time rows are aged from.}
+\item{now}{The time the evidence is aged to.}
 }
 \value{
 A numeric vector, one factor per row of \code{nodes}.
 }
 \description{
 \code{\link[=.workerSpeed]{.workerSpeed()}} predicts a host's speed from its cores and memory modules. The fits record how fast each
-host really ran (\code{hostSpeed.rds}, see \code{\link[=workerSpeed]{workerSpeed()}}): per chunk, each host's median evaluation time over
-the median of all the chunk's evaluations (\code{ratio}), and the workers the fit had on the host (\code{workers}).
+host really ran (see \code{\link[=workerSpeed]{workerSpeed()}}): per chunk, each host's median evaluation time over the median of
+all the chunk's evaluations (\code{ratio}), and the workers the fit had on the host (\code{workers}).
 A host can be slower than the model says (pinus, 2026-10-13: 8 cores on 3 memory channels measured 1.45x
 the generation median while the model predicted 0.87 of it), so the measured ratios correct the model.
 }
@@ -60,5 +58,12 @@ about the next hour than last week does; pinus measured 0.92-0.97 on 2026-10-01/
 noisy record moves a host little (one chunk of 4 evaluations at ratio 3 gives 0.96, not 0.33). The factor
 is \code{exp()} of that: 1 for a host as fast as the model says, below 1 for a slower one, above 1 for a faster
 one, and 1 for a host with no record.
+
+Only the sums are kept, one row per host (see \code{.speedEvidence()}): \code{W}, the weights, and \code{S}, the weights
+times the log corrections, as of \code{time}. They decay by the same weight as the rows did, so the factor is
+\code{exp(-S / (W + priorN))} after decaying both to \code{now}, the same number the rows would give. Two
+differences from keeping every row: a chunk that is computed and recorded again counts twice (rows are
+recorded only for chunks computed in the session, so this is rare), and \code{days} drops a host whose last
+record is older than that, not each row.
 }
 \keyword{internal}

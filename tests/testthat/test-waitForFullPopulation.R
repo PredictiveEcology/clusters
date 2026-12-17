@@ -93,3 +93,31 @@ test_that("plan_psock_min allocates through the waiting helper and still honours
   expect_match(src, "waitForCores", fixed = TRUE)
   expect_match(src, "clusters.minWorkersFraction", fixed = TRUE)
 })
+
+test_that("a busy allocation lock is waited through, not an error, until the deadline", {
+  ## MPB v12 (2026-12-17): three builds waiting for cores each died with "another cluster held the
+  ## allocation lock ... for 5 minutes" while the other waiting builds took turns probing under it.
+  clk <- fakeClock()
+  busy <- 2L
+  local_mocked_bindings(.withAllocationLock = function(expr, ...) {
+    if (busy > 0L) {
+      busy <<- busy - 1L
+      stop(errorCondition("another cluster held the allocation lock", class = "clustersAllocationLockBusy"))
+    }
+    expr
+  })
+  booked <- NULL
+  msgs <- testthat::capture_messages(
+    alloc <- clusters:::.allocateWhenAvailable(function() nodesWith(c(48L, 48L)), total = 40L, beta = 0.5,
+                                               waitSeconds = 3600, sleep = clk$sleep, now = clk$now,
+                                               book = function(a) booked <<- a))
+  expect_identical(sum(alloc$assign), 40L)
+  expect_identical(booked, alloc)
+  expect_identical(sum(grepl("trying again", msgs)), 2L)
+
+  ## past the deadline the busy lock is the error
+  busy <- 1L
+  expect_error(suppressMessages(clusters:::.allocateWhenAvailable(
+    function() nodesWith(c(48L, 48L)), total = 40L, beta = 0.5, waitSeconds = 0,
+    sleep = clk$sleep, now = clk$now, book = function(a) NULL)), class = "clustersAllocationLockBusy")
+})

@@ -56,7 +56,17 @@
     list(nodes = nodes, alloc = alloc, got = got)
   }
   repeat {
-    a <- if (is.function(book)) .withAllocationLock(attempt()) else attempt()
+    ## A busy lock is one more reason to wait, not to fail: with several builds waiting, each holding the
+    ## lock for its probe, a build waited more than 5 minutes for it and died after hours of set-up
+    ## (MPB v12, 2026-12-17).
+    a <- if (is.function(book)) {
+      tryCatch(.withAllocationLock(attempt()), clustersAllocationLockBusy = function(e) {
+        if (now() >= deadline) stop(e)
+        message(conditionMessage(e), "; trying again")
+        NULL
+      })
+    } else attempt()
+    if (is.null(a)) next
     nodes <- a$nodes; alloc <- a$alloc; got <- a$got
     if (got >= needed) return(alloc)
 

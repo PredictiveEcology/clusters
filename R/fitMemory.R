@@ -2,14 +2,31 @@
 ## 187 GB, was filled to 187.1 GB by DEoptim workers and hung for 1.5 h, killing every fit with a worker
 ## there). Memory per worker differs ~3x between fits (ELFs): birds' 12 workers averaged 3.9 GB with a
 ## maximum of 13.1 GB, sbw's 11 averaged 3.3 GB, maximum 8.4 GB. DEoptimIterative() saves each computed
-## chunk's per-worker peak memory beside the core-reservation ledger (fitMemory.rds, one row per chunk,
-## like hostSpeed.rds but not per host), and a later build or refit of the same runName sizes its hosts
-## from it (.fitCapacity()).
+## chunk's per-worker peak memory beside the core-reservation ledger, and a later build or refit of the same
+## runName sizes its hosts from it (.fitCapacity()). Only the latest record of each runName is ever used,
+## so that is all the file keeps (fitMemorySummary.rds, one row per runName); the file of every chunk of
+## clusters before 0.0.103 (fitMemory.rds) is read once to build it, and deleted.
 
 .fitMemoryFile <- function(path = getOption("clusters.reservationsPath"))
+  file.path(dirname(reservationsPath(path)), "fitMemorySummary.rds")
+
+.fitMemoryRawFile <- function(path = getOption("clusters.reservationsPath"))
   file.path(dirname(reservationsPath(path)), "fitMemory.rds")
 
-.fitMemoryColumns <- c("runName", "id", "time", "workers", "memMedianGB", "memMaxGB")
+.fitMemoryColumns <- c("runName", "time", "workers", "memMedianGB", "memMaxGB")
+
+## The latest row of each runName (a run without a name is one run) within the day window, from rows of
+## older and newer records (`id` and other columns are not kept). `hardware` is not used.
+.latestPerRun <- function(rows, hardware = NULL) {
+  if (!is.data.frame(rows) || !all(.fitMemoryColumns %in% names(rows))) return(NULL)
+  rows <- rows[order(rows$time), .fitMemoryColumns, drop = FALSE]
+  rows <- .hostSpeedRecent(rows[!duplicated(rows$runName, fromLast = TRUE), , drop = FALSE])
+  rownames(rows) <- NULL
+  rows
+}
+
+.mergeMemoryRows <- function(old, new, hardware)
+  .latestPerRun(rbind(if (is.data.frame(old) && all(.fitMemoryColumns %in% names(old))) old[.fitMemoryColumns], new))
 
 ## GB in `field` (a line "Field:   123456 kB") of a /proc file; NA where it cannot be read
 .procMemoryGB <- function(field, file) {
@@ -24,9 +41,9 @@
 .peakRssGB <- function() .procMemoryGB("VmHWM", "/proc/self/status")
 
 ## Append the memory of one chunk of evaluations (a list of `member$evaluations` data frames with `host`,
-## `pid` and `peakGB`) to fitMemory.rds: one row per chunk, summarising its workers' peaks (each worker's
-## largest reading). `id` names the chunk and replaces its earlier row (see .recordHostSpeed()). Never
-## fails the fit. `pending`: see .replaceRecords().
+## `pid` and `peakGB`) to the summary: one row summarising the chunk's workers' peaks (each worker's largest
+## reading), which replaces the run's earlier row. `id` names the chunk. Never fails the fit. `pending`: see
+## .replaceRecords().
 .recordFitMemory <- function(evaluations, runName, id, path = getOption("clusters.reservationsPath"),
                              pending = NULL) {
   tryCatch({
@@ -43,7 +60,8 @@
     runName <- if (length(runName) && nzchar(as.character(runName)[1])) as.character(runName)[1] else NA_character_
     new <- data.frame(runName = runName, id = id, time = Sys.time(), workers = length(peak),
                       memMedianGB = stats::median(peak), memMaxGB = max(peak), stringsAsFactors = FALSE)
-    .replaceRecords(.fitMemoryFile(path), new, .fitMemoryColumns, pending)
+    .replaceRecords(.fitMemoryFile(path), .fitMemoryRawFile(path), new[.fitMemoryColumns], .mergeMemoryRows,
+                    .latestPerRun, pending)
     invisible(new)
   }, error = function(e) {
     warning("Could not record fit memory: ", conditionMessage(e), call. = FALSE)
@@ -51,12 +69,12 @@
   })
 }
 
-## The recorded rows of fitMemory.rds within the day window (none: a zero-row data frame)
+## The recorded rows of the summary within the day window (none: a zero-row data frame)
 .fitMemoryRecent <- function(path = getOption("clusters.reservationsPath")) {
   none <- data.frame(runName = character(0), time = .POSIXct(numeric(0)), memMaxGB = numeric(0))
-  file <- .fitMemoryFile(path)
-  tryCatch(if (file.exists(file)) .hostSpeedRecent(.withReservationLock(file, readRDS(file))) else none,
-           error = function(e) none)
+  rows <- tryCatch(.updateSummary(.fitMemoryFile(path), .fitMemoryRawFile(path), .latestPerRun),
+                   error = function(e) NULL)
+  if (is.data.frame(rows)) .hostSpeedRecent(rows) else none
 }
 
 ## Memory a worker is expected to need, in this order:

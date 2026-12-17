@@ -40,7 +40,7 @@
 #' @param build_final_cluster Logical; if `TRUE` launch the final cluster (default `TRUE`).
 #' @param runName Name of the fit the workers are for (the `runName` of [DEoptimIterative()]). A host gets at
 #'   most as many workers as its free memory holds: `n` workers are budgeted at `(n - 1) * memMedianGB +
-#'   memMaxGB` of this fit's latest record in `fitMemory.rds` (beside the reservations ledger), its last run's
+#'   memMaxGB` of this fit's latest record in `fitMemorySummary.rds` (beside the reservations ledger), its last run's
 #'   median and largest worker. With no record for it, each worker is budgeted at
 #'   `options(clusters.workerMemoryGB)` (another fit's record is never used); when that is unset (the
 #'   default) no host is capped by memory. For FireSense DEoptim workers 14 fits: peak memory was median 4.5 GB, 90th percentile about
@@ -437,6 +437,9 @@ plan_psock_min <- function(
     ## what the evaluation records call each host, for .recordHostSpeed() to count the workers every cluster
     ## has booked there (see .bookedByNodename())
     attr(cl, "hostNodenames") <- stats::setNames(nodes$nodename, nodes$host)
+    ## and what each host is, for a fit to summarise those records against the hardware model (see
+    ## .speedEvidence())
+    attr(cl, "hostHardware") <- .hostHardware(nodes, beta)
     ## and releases its reservation then, not when R collects the token: free cores are capped by every
     ## worker booked (see freeCoresLessReserved()), so a stopped cluster's booking counted in full
     ## against the next build until garbage collection
@@ -540,7 +543,7 @@ plan_psock_min <- function(
 ## `capWorkers`: also cap each host at `options(clusters.maxWorkersPerHost)` (see .maxWorkersPerHost()); a job
 ## that is not a cluster of workers (reserveCapacity()) does not.
 .fitCapacity <- function(nodes, total, load_memory, own = NULL, ownId = NULL, memPerWorkerGB = NA_real_,
-                         beta = 0.75, speeds = .readHostSpeeds(), capWorkers = TRUE) {
+                         beta = 0.75, speeds = .readHostSpeeds(hardware = .hostHardware(nodes, beta)), capWorkers = TRUE) {
   mem <- .memMedianMax(memPerWorkerGB)
   useMemory <- !anyNA(mem) && all(c("mem_available_gb", "mem_total_gb") %in% names(nodes))
   mine <- if (length(own)) as.numeric(own[nodes$host]) else rep(NA_real_, NROW(nodes))
@@ -577,7 +580,7 @@ plan_psock_min <- function(
   nodes$maxWorkers <- if (capWorkers) .maxWorkersPerHost(nodes$host) else Inf
   others <- if (is.null(nodes$reserved)) 0 else nodes$reserved
   nodes$free_est <- pmin(nodes$free_est, pmax(nodes$maxWorkers - others, 0))
-  nodes$speedFactor <- .hostSpeedFactor(nodes, speeds, beta = beta)
+  nodes$speedFactor <- .hostSpeedFactor(nodes, speeds)
   nodes$ram_lost <- 0
   if (useMemory) {
     ## a host that is a Slurm job's own keeps none: its cgroup enforces the memory (see .limitToJob())

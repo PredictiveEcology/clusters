@@ -54,10 +54,13 @@ speeds <- function(ratios, workers = 2L, n = 100L, time = Sys.time(), ids = c("f
     data.frame(host = names(ratios), n = n, median = ratios, p90 = ratios * 1.3, ratio = unname(ratios),
                time = time, id = id, workers = workers, stringsAsFactors = FALSE)))
 
+## The summary the fits keep (one row per host) of those raw rows, for `nodes`' hardware
+summarise <- function(raw, nodes, ...) clusters:::.speedEvidence(raw, clusters:::.hostHardware(nodes, 0.75), ...)
+
 test_that("a host that measured slower than the model says gets fewer workers than an identical host", {
   withLedger()
   nodes <- rbind(node("pinus"), node("abies"))
-  n <- capacity(nodes, speeds = speeds(c(pinus = 1.45, abies = 0.93)))
+  n <- capacity(nodes, speeds = summarise(speeds(c(pinus = 1.45, abies = 0.93)), nodes))
   expect_lt(n$speedFactor[1], n$speedFactor[2])
   expect_lt(n$speedFactor[1], 1); expect_gt(n$speedFactor[2], 1)
   a <- clusters:::.speedAllocate(n, total = 10, beta = 0.75)
@@ -74,12 +77,12 @@ test_that("a host that measured slower than the model says gets fewer workers th
 test_that("without measurements placement is the hardware model alone", {
   withLedger()
   nodes <- rbind(node("a"), node("b", load = 3))
-  n <- capacity(nodes)                       # no hostSpeed.rds
+  n <- capacity(nodes)                       # no hostSpeedSummary.rds
   expect_equal(n$speedFactor, c(1, 1))
   expect_equal(capacity(nodes, speeds = NULL)$speedFactor, c(1, 1))
   expect_equal(capacity(nodes, speeds = data.frame())$speedFactor, c(1, 1))
   ## a host with no record keeps 1 while the others are corrected
-  n <- capacity(nodes, speeds = speeds(c(b = 1.2)))
+  n <- capacity(nodes, speeds = summarise(speeds(c(b = 1.2)), nodes))
   expect_equal(n$speedFactor[1], 1)
   expect_lt(n$speedFactor[2], 1)
   ## the same allocation as with no speedFactor column at all
@@ -90,42 +93,52 @@ test_that("without measurements placement is the hardware model alone", {
 test_that("the measured correction compares with the model at the workers recorded, shrinks by evaluations and age, and reads old rows", {
   factor <- clusters:::.hostSpeedFactor
   nodes <- rbind(node("a"), node("b"))
+  ev <- function(raw, ...) summarise(raw, nodes, ...)
   ## both hosts at full speed in the model (2 workers): the ratio alone is the correction
   s <- speeds(c(a = 2, b = 0.5), n = 1e6)
-  expect_equal(factor(nodes, s, priorN = 0), c(0.5, 2))
+  expect_equal(factor(nodes, ev(s), priorN = 0), c(0.5, 2))
   ## a host whose 14 booked workers the model already expects to run slower: measuring that is no fault,
   ## whatever this fit's own share of them
   s <- speeds(c(a = 1 / clusters:::.workerSpeed(14, 8, 8, 16, 0.75), b = 1), workers = 2L, n = 1e6)
   s$booked <- c(14L, 2L)
-  expect_equal(factor(nodes, s, priorN = 0), c(1, 1), tolerance = 1e-3)
+  expect_equal(factor(nodes, ev(s), priorN = 0), c(1, 1), tolerance = 1e-3)
   ## and a host that ran faster than the model expects at its load is credited
   s$ratio[s$host == "a"] <- 1
-  expect_gt(factor(nodes, s, priorN = 0)[1], 1.1)
+  expect_gt(factor(nodes, ev(s), priorN = 0)[1], 1.1)
   ## without `booked` the fit's own workers stand in
   s$booked <- NA; s$workers <- c(14L, 2L); s$ratio[s$host == "a"] <- 1 / clusters:::.workerSpeed(14, 8, 8, 16, 0.75)
-  expect_equal(factor(nodes, s, priorN = 0), c(1, 1), tolerance = 1e-3)
+  expect_equal(factor(nodes, ev(s), priorN = 0), c(1, 1), tolerance = 1e-3)
   ## one short record moves a host little: 4 evaluations at ratio 3 with a prior of 100
   s <- speeds(c(a = 3), n = 4L, ids = "f_1")
-  expect_equal(factor(nodes, s, priorN = 100), c(exp(-log(3) * 4 / 104), 1))
+  expect_equal(factor(nodes, ev(s), priorN = 100), c(exp(-log(3) * 4 / 104), 1))
   ## last week's rows count less than today's (a was slow then, fast now)
   s <- rbind(speeds(c(a = 2), time = Sys.time() - 7 * 86400, ids = "old_1"),
              speeds(c(a = 0.5), ids = "new_1"))
-  expect_gt(factor(nodes, s, priorN = 0, halfLifeDays = 1)[1], 1.9)
-  expect_equal(factor(nodes, s, priorN = 0, halfLifeDays = Inf)[1], 1)
-  ## rows older than the window do not count at all
-  expect_equal(factor(nodes, speeds(c(a = 2), time = Sys.time() - 40 * 86400), days = 30), c(1, 1))
+  expect_gt(factor(nodes, ev(s), priorN = 0, halfLifeDays = 1)[1], 1.9)
+  expect_equal(factor(nodes, ev(s, halfLifeDays = Inf), priorN = 0, halfLifeDays = Inf)[1], 1)
+  ## rows older than the window do not count at all, and nor does a host whose last record is
+  expect_equal(factor(nodes, ev(speeds(c(a = 2), time = Sys.time() - 40 * 86400)), days = 30), c(1, 1))
+  stale <- ev(speeds(c(a = 2)))
+  stale$time <- Sys.time() - 40 * 86400
+  expect_equal(factor(nodes, stale, days = 30), c(1, 1))
   ## rows written before `workers` existed (pre-0.0.65) are read, as a ratio against the model at 1
   old <- speeds(c(a = 2))[setdiff(names(s), "workers")]
-  expect_equal(factor(nodes, old, priorN = 0), c(0.5, 1))
+  expect_equal(factor(nodes, ev(old), priorN = 0), c(0.5, 1))
   ## and so are rows with NA workers, hosts not in `nodes`, and unusable ratios
   s <- speeds(c(a = 2, zzz = 5)); s$workers <- NA
-  expect_equal(factor(nodes, s, priorN = 0), c(0.5, 1))
+  expect_equal(factor(nodes, ev(s), priorN = 0), c(0.5, 1))
   s <- speeds(c(a = NaN, b = 0))
-  expect_equal(factor(nodes, s), c(1, 1))
+  expect_equal(factor(nodes, ev(s)), c(1, 1))
   ## the real file is what .fitCapacity() reads
   withLedger()
-  saveRDS(speeds(c(a = 2)), clusters:::.hostSpeedFile())
-  expect_equal(capacity(nodes, beta = 0.75)$speedFactor, factor(nodes, speeds(c(a = 2))))
+  saveRDS(ev(speeds(c(a = 2))), clusters:::.hostSpeedFile())
+  expect_equal(capacity(nodes, beta = 0.75)$speedFactor, factor(nodes, ev(speeds(c(a = 2)))))
+  ## and with only the raw file of an older clusters, it is summarised against these nodes, once
+  unlink(clusters:::.hostSpeedFile())
+  saveRDS(speeds(c(a = 2)), clusters:::.hostSpeedRawFile())
+  expect_equal(capacity(nodes, beta = 0.75)$speedFactor, factor(nodes, ev(speeds(c(a = 2)))))
+  expect_false(file.exists(clusters:::.hostSpeedRawFile()))
+  expect_true(file.exists(clusters:::.hostSpeedFile()))
 })
 
 test_that("a running cluster asking where its workers belong obeys the same caps", {

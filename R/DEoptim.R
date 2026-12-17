@@ -329,7 +329,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
   ## The host-speed and memory records stay here and are written to the shared ledgers when the workers are
   ## rebalanced (which reads them) and when the fit ends, not after every generation (see .replaceRecords()).
   pendingRecords <- new.env()
-  on.exit(.flushRecords(pendingRecords), add = TRUE)
+  on.exit(.flushRecords(pendingRecords, attr(control$cluster, "hostHardware", exact = TRUE)), add = TRUE)
   ## Progress figures are drawn by the master while every worker waits: 8.3 s of each 53 s generation
   ## (16% of the wall time) in a FireSense fit (ELF 4.2.2, 2026-09-28). They are drawn only for a chunk
   ## whose generations include a multiple of `plotEvery`, and always for the final chunk.
@@ -496,7 +496,7 @@ DEoptimIterative <- function(fn, lower, upper, control, ...,
     rebalance <- attr(control$cluster, "rebalance", exact = TRUE)
     rebalanceDue <- computedNow && rebalanceEvery > 0L &&
       chunkEnds[iter] %/% rebalanceEvery > (chunkEnds[iter] - chunkLengths[iter]) %/% rebalanceEvery
-    if (rebalanceDue) .flushRecords(pendingRecords)   # placement reads the ledgers
+    if (rebalanceDue) .flushRecords(pendingRecords, attr(control$cluster, "hostHardware", exact = TRUE))   # placement reads the ledgers
     if (rebalanceDue && is.function(rebalance) && iter < length(itersToDo))
       control$cluster <- rebalance(control$cluster)
 
@@ -1031,13 +1031,15 @@ DEoptimIterative2 <- function(...) {
 #'
 #' @section Host speeds saved by DEoptimIterative():
 #' After every chunk of generations [DEoptimIterative()] computes (not chunks replayed from the
-#' cache), its evaluations are summarised with `workerSpeed(by = "host")` and the rows are appended
-#' to `hostSpeed.rds` in the folder of the core-reservation ledger (`dirname(reservationsPath())`,
-#' option `clusters.reservationsPath`), with the time, the workers the fit had on the host (`workers`), the
-#' workers every cluster had booked there (`booked`, for a cluster built by [plan_psock_min()]), and the id
-#' `<runName>_<chunk>` (a fit without a `runName` is named by its process id), so a fit that is killed
-#' still leaves its records. The table for the whole fit is shown with `message()` at its end.
-#' Rows older than the option `clusters.hostSpeedDays` (default 30 days) are dropped at each write.
+#' cache), its evaluations are summarised with `workerSpeed(by = "host")`, with the workers the fit had on the
+#' host (`workers`) and the workers every cluster had booked there (`booked`, for a cluster built by
+#' [plan_psock_min()]). These are added to `hostSpeedSummary.rds` in the folder of the core-reservation
+#' ledger (`dirname(reservationsPath())`, option `clusters.reservationsPath`): one row per host, so the file
+#' stays a few kilobytes (see [.hostSpeedFactor()]). The fit writes it when its workers are rebalanced and
+#' when it ends, so a fit that is killed loses what it recorded since. The table for the whole fit is shown
+#' with `message()` at its end. A host whose last record is older than the option `clusters.hostSpeedDays`
+#' (default 30 days) is dropped. A `hostSpeed.rds` or `fitMemory.rds` written by an older clusters is
+#' summarised once, when there is no summary yet, and deleted.
 #' When [plan_psock_min()] builds a cluster, or a running cluster asks where its workers belong, each
 #' host's recorded ratios correct the hardware speed model (see [.hostSpeedFactor()]): a host that
 #' measured slower than the model predicts gets workers later, and fewer, but is not left out.

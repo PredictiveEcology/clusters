@@ -11,23 +11,23 @@
 test_that("the worker command is prefixed with OPENBLAS_NUM_THREADS=1 by default", {
   withr::local_options(clusters.workerBlasThreads = NULL)
   expect_identical(clusters:::.workerRscript("Rscript", blasThreads = 1L),
-                   c("env", "OPENBLAS_NUM_THREADS=1", "Rscript"))
+                   c("env", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", "Rscript"))
   ## the default comes from the option, which defaults to 1
   expect_identical(clusters:::.workerRscript("Rscript"),
-                   c("env", "OPENBLAS_NUM_THREADS=1", "Rscript"))
+                   c("env", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", "Rscript"))
 })
 
 test_that("the option changes the cap, and NA leaves the command alone", {
   withr::local_options(clusters.workerBlasThreads = 4L)
   expect_identical(clusters:::.workerRscript("Rscript"),
-                   c("env", "OPENBLAS_NUM_THREADS=4", "Rscript"))
+                   c("env", "OPENBLAS_NUM_THREADS=4", "OMP_NUM_THREADS=4", "Rscript"))
   withr::local_options(clusters.workerBlasThreads = NA)
   expect_identical(clusters:::.workerRscript("Rscript"), "Rscript")
 })
 
 test_that("an existing prefix is kept", {
   expect_identical(clusters:::.workerRscript(c("env", "LD_LIBRARY_PATH=/x", "Rscript"), blasThreads = 1L),
-                   c("env", "OPENBLAS_NUM_THREADS=1", "env", "LD_LIBRARY_PATH=/x", "Rscript"))
+                   c("env", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", "env", "LD_LIBRARY_PATH=/x", "Rscript"))
 })
 
 test_that("plan_psock_min launches workers through the capped command", {
@@ -53,7 +53,7 @@ test_that("a prefixed worker command stays runnable under nice (clusters' makeCl
   expect_false(grepl("nice --adjustment=[0-9]+ R_DEFAULT_PACKAGES=", cmd))
   ## the default packages travel inside env's assignments instead
   ## env's path is quoted differently by platform: '/usr/bin/env' on Unix, "C:\rtools45\usr\bin\env.exe" on Windows
-  expect_match(cmd, "env(\\.exe)?['\"]? OPENBLAS_NUM_THREADS=1 R_DEFAULT_PACKAGES=datasets,utils,grDevices,graphics,stats,methods")
+  expect_match(cmd, "env(\\.exe)?['\"]? OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 R_DEFAULT_PACKAGES=datasets,utils,grDevices,graphics,stats,methods")
 })
 
 test_that("a worker launched through clusters' makeClusterPSOCK starts, capped and with the default packages", {
@@ -81,4 +81,17 @@ test_that("a worker started this way has one OpenBLAS thread", {
   ## Only meaningful where R uses a threaded OpenBLAS: one thread instead of one per CPU.
   masterThreads <- length(list.files("/proc/self/task"))
   if (masterThreads > 2L) expect_lte(got$threads, 2L)
+})
+
+test_that("data.table in a worker uses one thread", {
+  ## 2026-12-31: with only OpenBLAS capped, data.table ran 10 threads in each worker on 9,810 rows
+  skip_on_cran()
+  skip_on_os(c("windows", "mac"))
+  skip_if_not_installed("data.table")
+  cl <- clusters::makeClusterPSOCK(
+    1L, rscript = clusters:::.workerRscript(file.path(R.home("bin"), "Rscript"), blasThreads = 1L),
+    autoStop = TRUE)
+  on.exit(clusters:::.stopCluster(cl), add = TRUE)
+  parallel::clusterCall(cl, .libPaths, .libPaths())
+  expect_identical(parallel::clusterEvalQ(cl, data.table::getDTthreads())[[1]], 1L)
 })

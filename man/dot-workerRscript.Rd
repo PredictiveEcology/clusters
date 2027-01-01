@@ -2,7 +2,7 @@
 % Please edit documentation in R/workerThreads.R
 \name{.workerRscript}
 \alias{.workerRscript}
-\title{Prefix a worker command with an OpenBLAS thread cap}
+\title{Prefix a worker command with an OpenBLAS and OpenMP thread cap}
 \usage{
 .workerRscript(
   rscript,
@@ -14,13 +14,13 @@
 \code{\link[parallelly:makeClusterPSOCK]{parallelly::makeClusterPSOCK()}} (\code{"Rscript"}, or a vector that already starts
 with \code{"env"}).}
 
-\item{blasThreads}{Number of OpenBLAS threads per worker. \code{NA} or \code{NULL} leaves the
-command alone. Defaults to \code{getOption("clusters.workerBlasThreads", 1L)}.}
+\item{blasThreads}{Number of OpenBLAS threads, and of OpenMP threads (e.g. data.table's), per
+worker. \code{NA} or \code{NULL} leaves the command alone. Defaults to \code{getOption("clusters.workerBlasThreads", 1L)}.}
 }
 \value{
-\code{rscript}, prefixed with \verb{env OPENBLAS_NUM_THREADS=<blasThreads>}.
+\code{rscript}, prefixed with \verb{env OPENBLAS_NUM_THREADS=<blasThreads> OMP_NUM_THREADS=<blasThreads>}.
 }
 \description{
-Prefix a worker command with an OpenBLAS thread cap
+Prefix a worker command with an OpenBLAS and OpenMP thread cap
 }
 \keyword{internal}
